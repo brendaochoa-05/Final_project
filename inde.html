@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="description" content="An interactive field of tiles that folds around your cursor.">
+	<title>Proximity / Flip</title>
+	<style>
+		@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Leckerli+One&family=Space+Grotesk:wght@400;500;600&display=swap');
+
+		:root {
+			--paper: #b9dfe8;
+			--ink: #101010;
+			--line: rgba(16, 16, 16, 0.10);
+			--tile-size: clamp(22px, 2.2vw, 38px);
+		}
+
+		* { box-sizing: border-box; }
+
+		html, body { min-height: 100%; }
+
+		body {
+			margin: 0;
+			background: var(--paper);
+			color: var(--ink);
+			font-family: 'Leckerli One', cursive;
+			overflow: hidden;
+		}
+
+		.background-carousel {
+			position: fixed;
+			inset: 0;
+			z-index: 0;
+			overflow: hidden;
+			background: var(--paper);
+		}
+
+		.carousel-image {
+			position: absolute;
+			inset: 0;
+			width: 100%;
+			height: 100%;
+			object-fit: cover;
+			opacity: 0;
+			transition: opacity 1400ms ease-in-out;
+		}
+
+		.carousel-image.is-active { opacity: 0.8; }
+
+		.page-label {
+			position: fixed;
+			top: 26px;
+			left: 28px;
+			z-index: 2;
+			font: 400 18px 'Leckerli One', cursive;
+			letter-spacing: 0.08em;
+			text-transform: uppercase;
+		}
+
+		.page-label span { opacity: 0.45; }
+
+		.intro {
+			position: fixed;
+			right: 28px;
+			bottom: 25px;
+			z-index: 2;
+			max-width: 210px;
+			text-align: right;
+		}
+
+		.intro h1 {
+			margin: 0 0 8px;
+			font-size: clamp(20px, 2.5vw, 34px);
+			font-weight: 500;
+			letter-spacing: 0;
+			line-height: 0.95;
+		}
+
+		.intro p {
+			margin: 0;
+			font: 400 17px/1.3 'Leckerli One', cursive;
+			opacity: 0.55;
+		}
+
+		.tile-field {
+			position: relative;
+			z-index: 1;
+			display: grid;
+			grid-template-columns: repeat(auto-fill, var(--tile-size));
+			grid-auto-rows: var(--tile-size);
+			justify-content: center;
+			align-content: center;
+			gap: 0;
+			width: calc(100vw - 64px);
+			height: calc(100vh - 180px);
+			margin: 90px 32px;
+			perspective: 900px;
+		}
+
+		.tile {
+			position: relative;
+			width: var(--tile-size);
+			height: var(--tile-size);
+			border: 0.5px solid var(--line);
+			background: url('./images/thumbs/main-image.jpg') center / cover no-repeat;
+			transform-style: preserve-3d;
+			will-change: transform;
+			transform: rotate3d(var(--axis-x, 0), var(--axis-y, 1), 0, var(--turn, 0deg));
+		}
+
+		.tile.is-expanded,
+		.tile.is-expanding {
+			position: fixed;
+			top: 50%;
+			left: 50%;
+			z-index: 5;
+			width: min(72vw, 540px);
+			height: min(72vh, 620px);
+			border-color: #000;
+		}
+
+		.tile.is-expanded:not(.is-expanding) {
+			transform: translate(-50%, -50%) rotateY(180deg) !important;
+		}
+
+		.tile.is-expanding {
+			width: var(--expanded-width);
+			height: var(--expanded-height);
+			will-change: transform;
+			animation: expand-tile 700ms cubic-bezier(.22, .75, .24, 1) forwards;
+		}
+
+		@keyframes expand-tile {
+			0% { transform: translate(calc(-50% + var(--expand-x)), calc(-50% + var(--expand-y))) scale(var(--expand-scale-x), var(--expand-scale-y)) rotate3d(var(--axis-x), var(--axis-y), 0, var(--current-turn)); }
+			100% { transform: translate(-50%, -50%) scale(1) rotateY(180deg); }
+		}
+
+		.tile.is-expanded::after,
+		.tile.is-expanding::after {
+			background: transparent;
+		}
+
+		.tile.is-collapsing {
+			position: fixed;
+			top: 50%;
+			left: 50%;
+			z-index: 5;
+			width: var(--expanded-width);
+			height: var(--expanded-height);
+			border-color: var(--line);
+			transform-origin: center;
+			will-change: transform;
+			animation: collapse-tile 700ms cubic-bezier(.22, .75, .24, 1) forwards;
+		}
+
+		@keyframes collapse-tile {
+			0% { transform: translate(-50%, -50%) rotateY(180deg); }
+			100% { transform: translate(calc(-50% + var(--collapse-x)), calc(-50% + var(--collapse-y))) scale(var(--collapse-scale-x), var(--collapse-scale-y)) rotateY(180deg); }
+		}
+
+		.tile-content {
+			position: absolute;
+			inset: auto 0 0;
+			z-index: 1;
+			height: 42%;
+			transform: rotateY(180deg);
+			pointer-events: none;
+		}
+
+		.tile-image {
+			position: absolute;
+			inset: 0;
+			z-index: 3;
+			width: 100%;
+			height: 100%;
+			object-fit: cover;
+			display: block;
+			opacity: 1;
+			pointer-events: none;
+		}
+
+		.tile.main-state {
+			background-image: none;
+			background-color: transparent;
+			transform: none !important;
+		}
+
+		.tile.main-state .tile-image { opacity: 0; }
+
+		.tile::before { z-index: 0; }
+		.tile::after { z-index: 2; }
+		.tile.is-group-start { border-left: 2px solid var(--ink); }
+
+		.tile-field {
+			isolation: isolate;
+		}
+
+		.tile-field.has-expanded::after {
+			position: fixed;
+			inset: 0;
+			z-index: 4;
+			background: rgba(185, 223, 232, 0.72);
+			content: '';
+			pointer-events: none;
+		}
+
+		.tile::before,
+		.tile::after {
+			position: absolute;
+			inset: -1px;
+			backface-visibility: hidden;
+			content: '';
+		}
+
+		.tile::before {
+			background-color: transparent;
+		}
+
+		.tile::after {
+			border: 0.5px solid #000;
+			background: #000;
+			transform: rotateY(180deg);
+		}
+
+		@media (max-width: 600px) {
+			:root { --tile-size: 28px; }
+			.page-label { top: 18px; left: 18px; }
+			.intro { right: 18px; bottom: 18px; }
+			.intro h1 { font-size: 24px; }
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			.tile { transform: none; }
+			.carousel-image { transition: none; }
+		}
+	</style>
+</head>
+<body>
+	<div class="background-carousel" aria-hidden="true">
+		<img class="carousel-image is-active" alt="">
+		<img class="carousel-image" alt="">
+	</div>
+	<div class="page-label">My Sister's Water Polo Experience</div>
+		<main>
+			<div class="tile-field is-resting" aria-label="Interactive tile field"></div>
+		</main>
+	<div class="intro">
+		<h1>Move through<br>the surface.</h1>
+		<p>Cursor proximity creates a slow flip wave.</p>
+	</div>
+
+	<script>/*
+		const field = document.querySelector('.tile-field');
+		const mainImage = './images/thumbs/main-image.jpg';
+		const tileSize = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tile-size'));
+		const imageFiles = [];
+		for (let imageNumber = 1194; imageNumber <= 1351; imageNumber += 1) {
+			imageFiles.push(`images/thumbs/IMG_${imageNumber}.JPG`);
+		}
+		for (let imageNumber = 2355; imageNumber <= 2410; imageNumber += 1) {
+			imageFiles.push(`images/thumbs/IMG_${imageNumber}.JPG`);
+		}
+		imageFiles.push('images/thumbs/IMG_2995.JPG');
+		const groupStarts = [0, 158, 214];
+		const columns = Math.ceil(window.innerWidth / tileSize) + 2;
+		const rows = Math.ceil(window.innerHeight / tileSize) + 2;
+		const tiles = [];
+		const radius = 245;
+		let pointerPosition = null;
+		let animationFrame = null;
+		let waveActive = false;
+
+		for (let index = 0; index < columns * rows; index += 1) {
+			const tile = document.createElement('div');
+			tile.className = 'tile';
+			if (groupStarts.indexOf(index % imageFiles.length) !== -1) tile.classList.add('is-group-start');
+			tile.setAttribute('aria-hidden', 'true');
+			const image = document.createElement('img');
+			image.className = 'tile-image';
+			image.dataset.source = imageFiles[index % imageFiles.length];
+			image.src = image.dataset.source;
+			image.alt = '';
+			image.loading = 'lazy';
+			image.decoding = 'async';
+			image.onerror = () => {
+				image.onerror = null;
+				image.src = mainImage;
+			};
+			const content = document.createElement('div');
+			content.className = 'tile-content';
+			tile.appendChild(image);
+			tile.appendChild(content);
+			field.appendChild(tile);
+			tiles.push(tile);
+		}
+
+		const tileStates = tiles.map((tile) => ({ tile, centerX: 0, centerY: 0, width: 0, height: 0, turn: 0, axisX: 0, axisY: 1 }));
+
+		function setImageState(showMainImage) {
+			for (const image of field.querySelectorAll('.tile-image')) {
+				image.src = showMainImage ? mainImage : image.dataset.source;
+			}
+		}
+
+		setImageState(true);
+
+		function closeExpanded(tile) {
+			const state = tileStates.find((item) => item.tile === tile);
+			if (!state || !tile.classList.contains('is-expanded')) return;
+			const bounds = tile.getBoundingClientRect();
+			tile.style.setProperty('--collapse-x', `${state.centerX - (bounds.left + bounds.width / 2)}px`);
+			tile.style.setProperty('--collapse-y', `${state.centerY - (bounds.top + bounds.height / 2)}px`);
+			tile.style.setProperty('--expanded-width', `${bounds.width}px`);
+			tile.style.setProperty('--expanded-height', `${bounds.height}px`);
+			tile.style.setProperty('--collapse-scale-x', `${state.width / bounds.width}`);
+			tile.style.setProperty('--collapse-scale-y', `${state.height / bounds.height}`);
+			tile.classList.remove('is-expanded');
+			tile.classList.add('is-collapsing');
+			field.classList.remove('has-expanded');
+			tile.addEventListener('animationend', () => {
+				tile.classList.remove('is-collapsing');
+				['--collapse-x', '--collapse-y', '--expanded-width', '--expanded-height', '--collapse-scale-x', '--collapse-scale-y'].forEach((property) => tile.style.removeProperty(property));
+				state.turn = 180;
+				state.axisX = 0;
+				state.axisY = 1;
+				waveActive = true;
+				if (animationFrame === null) animationFrame = requestAnimationFrame(animateWave);
+			}, { once: true });
+		}
+
+		function toggleExpanded(tile) {
+			const state = tileStates.find((item) => item.tile === tile);
+			if (!state || tile.classList.contains('is-collapsing') || state.turn < 90) return;
+			const tileBounds = tile.getBoundingClientRect();
+			const tileWidth = tileBounds.width;
+			const tileHeight = tileBounds.height;
+			tile.classList.add('is-expanded');
+			const expandedBounds = tile.getBoundingClientRect();
+			tile.style.setProperty('--expand-x', `${state.centerX - (window.innerWidth / 2)}px`);
+			tile.style.setProperty('--expand-y', `${state.centerY - (window.innerHeight / 2)}px`);
+			tile.style.setProperty('--expanded-width', `${expandedBounds.width}px`);
+			tile.style.setProperty('--expanded-height', `${expandedBounds.height}px`);
+			tile.style.setProperty('--expand-scale-x', `${tileWidth / expandedBounds.width}`);
+			tile.style.setProperty('--expand-scale-y', `${tileHeight / expandedBounds.height}`);
+			tile.style.setProperty('--current-turn', `${state.turn}deg`);
+		tile.classList.add('is-expanding');
+			field.classList.add('has-expanded');
+			waveActive = false;
+			tile.addEventListener('animationend', () => {
+				tile.classList.remove('is-expanding');
+				tile.style.removeProperty('--expand-x');
+				tile.style.removeProperty('--expand-y');
+				tile.style.removeProperty('--expand-scale-x');
+				tile.style.removeProperty('--expand-scale-y');
+				tile.style.removeProperty('--current-turn');
+			}, { once: true });
+		}
+
+		function refreshTileCenters() {
+			for (const state of tileStates) {
+				if (state.tile.classList.contains('is-expanded') || state.tile.classList.contains('is-collapsing')) continue;
+				const bounds = state.tile.getBoundingClientRect();
+				state.centerX = bounds.left + bounds.width / 2;
+				state.centerY = bounds.top + bounds.height / 2;
+				state.width = bounds.width;
+				state.height = bounds.height;
+			}
+		}
+
+		function animateWave() {
+			animationFrame = null;
+			for (const state of tileStates) {
+				if (state.tile.classList.contains('is-expanded') || state.tile.classList.contains('is-collapsing')) continue;
+				const pointerX = pointerPosition ? pointerPosition.x : state.centerX;
+				const pointerY = pointerPosition ? pointerPosition.y : state.centerY;
+				const distance = Math.hypot(pointerX - state.centerX, pointerY - state.centerY);
+				const intensity = Math.max(0, 1 - distance / radius);
+				const axisLength = distance || 1;
+				const targetAxisX = pointerPosition ? -(pointerY - state.centerY) / axisLength : 0;
+				const targetAxisY = pointerPosition ? (pointerX - state.centerX) / axisLength : 1;
+				state.turn += (intensity * 180 - state.turn) * 0.16;
+				state.axisX += (targetAxisX - state.axisX) * 0.16;
+				state.axisY += (targetAxisY - state.axisY) * 0.16;
+				state.tile.style.setProperty('--axis-x', state.axisX);
+				state.tile.style.setProperty('--axis-y', state.axisY);
+				state.tile.style.setProperty('--turn', `${state.turn}deg`);
+			}
+			const settled = tileStates.every((state) => Math.abs(state.turn) < 0.1);
+			if (waveActive && (!settled || pointerPosition)) animationFrame = requestAnimationFrame(animateWave);
+		}
+
+		field.addEventListener('pointermove', (event) => {
+			pointerPosition = { x: event.clientX, y: event.clientY };
+			if (field.querySelector('.is-expanded, .is-collapsing')) return;
+			waveActive = true;
+			if (field.classList.contains('is-resting')) setImageState(false);
+			field.classList.remove('is-resting');
+			if (animationFrame === null) animationFrame = requestAnimationFrame(animateWave);
+		});
+		field.addEventListener('pointerleave', () => {
+			pointerPosition = null;
+			if (field.querySelector('.is-expanded, .is-collapsing')) return;
+			setImageState(true);
+			field.classList.add('is-resting');
+			if (animationFrame === null) animationFrame = requestAnimationFrame(animateWave);
+		});
+		field.addEventListener('click', (event) => {
+			event.stopPropagation();
+			const expanded = field.querySelector('.is-expanded');
+			if (expanded) closeExpanded(expanded);
+			else toggleExpanded(event.target.closest('.tile'));
+		});
+		document.addEventListener('click', () => {
+			const expanded = field.querySelector('.is-expanded');
+			if (expanded) closeExpanded(expanded);
+		});
+
+		refreshTileCenters();
+		window.addEventListener('resize', refreshTileCenters);
+	*/</script>
+	<script>
+		const simpleField = document.querySelector('.tile-field');
+		const carouselLayers = Array.from(document.querySelectorAll('.carousel-image'));
+		const simpleImages = [];
+		for (let number = 1194; number <= 1351; number += 1) simpleImages.push(`images/thumbs/IMG_${number}.JPG`);
+		for (let number = 2355; number <= 2410; number += 1) simpleImages.push(`images/thumbs/IMG_${number}.JPG`);
+		simpleImages.push('images/thumbs/IMG_2995.JPG');
+		const simpleMain = './Main%20_inage.jpg';
+		const carouselSlides = [
+			'images/IMG_3117.png',
+			'images/IMG_3267.png',
+			'images/IMG_3563.png',
+			'images/IMG_3712.png',
+			'images/IMG_3728.png',
+			'images/sammy%201.png'
+		];
+		const simpleTileSize = 28;
+		const simpleCount = simpleImages.length * 2;
+
+		carouselLayers[0].src = carouselSlides[0];
+		let activeCarouselLayer = 0;
+		let carouselIndex = 1;
+		let carouselTimer = null;
+		const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+		function advanceCarousel() {
+			if (reducedMotion) return;
+			const nextLayerIndex = 1 - activeCarouselLayer;
+			const nextLayer = carouselLayers[nextLayerIndex];
+			nextLayer.onload = () => {
+				nextLayer.classList.add('is-active');
+				carouselLayers[activeCarouselLayer].classList.remove('is-active');
+				activeCarouselLayer = nextLayerIndex;
+				carouselIndex = (carouselIndex + 1) % carouselSlides.length;
+				carouselTimer = window.setTimeout(advanceCarousel, 6500);
+			};
+			nextLayer.onerror = () => {
+				console.error(`Unable to load background photo: ${carouselSlides[carouselIndex]}`);
+				carouselIndex = (carouselIndex + 1) % carouselSlides.length;
+				carouselTimer = window.setTimeout(advanceCarousel, 1000);
+			};
+			nextLayer.src = carouselSlides[carouselIndex];
+		}
+
+		if (!reducedMotion) carouselTimer = window.setTimeout(advanceCarousel, 6500);
+
+		for (let index = 0; index < simpleCount; index += 1) {
+			const tile = document.createElement('div');
+			tile.className = 'tile';
+			const image = document.createElement('img');
+			image.className = 'tile-image';
+			image.dataset.source = simpleImages[index % simpleImages.length];
+			image.dataset.fullSource = image.dataset.source.replace('images/thumbs/', 'images/');
+			image.src = simpleMain;
+			image.alt = '';
+			tile.appendChild(image);
+			simpleField.appendChild(tile);
+		}
+
+		function setMainState(showMainImage) {
+			for (const tile of simpleField.querySelectorAll('.tile')) {
+				if (!tile.classList.contains('is-expanded')) tile.classList.toggle('main-state', showMainImage);
+			}
+		}
+
+		setMainState(true);
+
+		const simpleStates = Array.from(simpleField.querySelectorAll('.tile')).map((tile) => ({
+			tile,
+			centerX: 0,
+			centerY: 0,
+			turn: 0,
+			axisX: 0,
+			axisY: 1
+		}));
+		let simplePointer = null;
+		let simpleFrame = null;
+		const simpleRadius = 220;
+
+		function refreshSimpleCenters() {
+			for (const state of simpleStates) {
+				const bounds = state.tile.getBoundingClientRect();
+				state.centerX = bounds.left + bounds.width / 2;
+				state.centerY = bounds.top + bounds.height / 2;
+			}
+		}
+
+		function animateSimpleWave() {
+			simpleFrame = null;
+			let moving = false;
+			for (const state of simpleStates) {
+				const pointerX = simplePointer ? simplePointer.x : state.centerX;
+				const pointerY = simplePointer ? simplePointer.y : state.centerY;
+				const distance = Math.hypot(pointerX - state.centerX, pointerY - state.centerY);
+				const intensity = simplePointer ? Math.max(0, 1 - distance / simpleRadius) : 0;
+				const axisLength = distance || 1;
+				const targetAxisX = simplePointer ? -(pointerY - state.centerY) / axisLength : 0;
+				const targetAxisY = simplePointer ? (pointerX - state.centerX) / axisLength : 1;
+				const targetTurn = intensity * 180;
+				state.turn += (targetTurn - state.turn) * 0.16;
+				state.axisX += (targetAxisX - state.axisX) * 0.16;
+				state.axisY += (targetAxisY - state.axisY) * 0.16;
+				state.tile.style.setProperty('--axis-x', state.axisX);
+				state.tile.style.setProperty('--axis-y', state.axisY);
+				state.tile.style.setProperty('--turn', `${state.turn}deg`);
+				if (Math.abs(state.turn - targetTurn) > 0.1) moving = true;
+			}
+			if (moving || simplePointer) simpleFrame = requestAnimationFrame(animateSimpleWave);
+		}
+
+		refreshSimpleCenters();
+		window.addEventListener('resize', refreshSimpleCenters);
+
+		let imageSwapTimer = null;
+		function swapImages(showIndividualImages) {
+			if (imageSwapTimer !== null) clearTimeout(imageSwapTimer);
+			const images = Array.from(simpleField.querySelectorAll('.tile-image'));
+			let index = 0;
+			function swapChunk() {
+				const end = Math.min(index + 40, images.length);
+				for (; index < end; index += 1) {
+					if (!images[index].closest('.is-expanded')) {
+						images[index].src = showIndividualImages ? images[index].dataset.source : simpleMain;
+					}
+				}
+				if (index < images.length) imageSwapTimer = setTimeout(swapChunk, 16);
+				else imageSwapTimer = null;
+			}
+			swapChunk();
+		}
+
+		simpleField.addEventListener('pointerenter', () => {
+			setMainState(false);
+			swapImages(true);
+		});
+		simpleField.addEventListener('pointermove', (event) => {
+			simplePointer = { x: event.clientX, y: event.clientY };
+			if (simpleFrame === null) simpleFrame = requestAnimationFrame(animateSimpleWave);
+		});
+		simpleField.addEventListener('pointerleave', () => {
+			swapImages(false);
+			setMainState(true);
+		});
+		simpleField.addEventListener('pointerleave', () => {
+			simplePointer = null;
+			if (simpleFrame === null) simpleFrame = requestAnimationFrame(animateSimpleWave);
+		});
+		let lastTileClick = 0;
+		let lastOpenedTile = null;
+		simpleField.addEventListener('click', (event) => {
+			const now = Date.now();
+			if (now - lastTileClick < 250) return;
+			lastTileClick = now;
+			const tile = event.target.closest('.tile');
+			if (!tile) return;
+			const image = tile.querySelector('.tile-image');
+			const isOpening = !tile.classList.contains('is-expanded');
+			const currentTile = simpleField.querySelector('.tile.is-expanded');
+			if (currentTile && currentTile !== tile) {
+				currentTile.classList.remove('is-expanded');
+				currentTile.querySelector('.tile-image').src = currentTile.querySelector('.tile-image').dataset.source;
+			}
+			image.src = isOpening ? image.dataset.fullSource : image.dataset.source;
+			tile.classList.toggle('is-expanded', isOpening);
+			lastOpenedTile = isOpening ? tile : null;
+		});
+	</script>
+</body>
+</html>
